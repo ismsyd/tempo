@@ -30,7 +30,7 @@ function clip(spans: Span[], w: Window): Span[] {
   for (const s of spans) {
     const a = Math.max(s.start, w.start);
     const b = Math.min(s.end, w.end);
-    if (b > a) out.push({ itemId: s.itemId, start: a, end: b });
+    if (b > a) out.push({ itemId: s.itemId, start: a, end: b, via: s.via ?? null });
   }
   return out;
 }
@@ -161,32 +161,63 @@ export function aggregateWeek(
     }
   }
 
-  const maxMinutes = Math.max(0, ...perItem.values());
-  let rows: WeekItemRow[] = used.map((i) => ({
-    id: i.id,
-    kind: i.kind,
-    name: i.name,
-    category: i.category,
-    color: i.color,
-    minutes: perItem.get(i.id)!,
-    share: maxMinutes ? perItem.get(i.id)! / maxMinutes : 0,
-    lastUsed: lastUsed.get(i.id)!,
-  }));
-  const counts = {
-    all: rows.length,
-    apps: rows.filter((r) => r.kind === "app").length,
-    web: rows.filter((r) => r.kind === "web").length,
-  };
-  if (opts.filter === "apps") rows = rows.filter((r) => r.kind === "app");
-  if (opts.filter === "web") rows = rows.filter((r) => r.kind === "web");
-  if (opts.query) {
-    const q = opts.query.toLowerCase();
-    rows = rows.filter((r) => r.name.toLowerCase().includes(q) || r.category.toLowerCase().includes(q));
-  }
   const sort = opts.sort ?? "time";
-  rows.sort((a, b) =>
-    sort === "name" ? a.name.localeCompare(b.name) : sort === "recent" ? b.lastUsed - a.lastUsed : b.minutes - a.minutes,
-  );
+  const sortRows = (r: WeekItemRow[]) =>
+    r.sort((a, b) => (sort === "name" ? a.name.localeCompare(b.name) : sort === "recent" ? b.lastUsed - a.lastUsed : b.minutes - a.minutes));
+  const row = (i: Item, minutes: number, used: number): WeekItemRow => ({
+    id: i.id, kind: i.kind, name: i.name, category: i.category, color: i.color, minutes, share: 0, lastUsed: used,
+  });
+
+  const counts = { all: used.length, apps: apps.length, web: webs.length };
+  let rows: WeekItemRow[];
+  // Grouped view (All / Apps, no search): websites sit inside the browser they were visited in.
+  // The Websites tab and searches stay flat, so every site can still be found on its own.
+  const grouped = opts.filter !== "web" && !opts.query;
+  if (grouped) {
+    const own = new Map<string, number>(); // minutes not attributed to a browser
+    const nested = new Map<string, Map<string, { minutes: number; last: number }>>(); // browser -> site -> time
+    for (const s of inWeek) {
+      const m = (s.end - s.start) / MINUTE;
+      const via = byId.get(s.itemId)!.kind === "web" && s.via && byId.has(s.via) ? s.via : null;
+      if (via) {
+        const sites = nested.get(via) ?? new Map();
+        const cur = sites.get(s.itemId) ?? { minutes: 0, last: 0 };
+        sites.set(s.itemId, { minutes: cur.minutes + m, last: Math.max(cur.last, s.end) });
+        nested.set(via, sites);
+      } else {
+        own.set(s.itemId, (own.get(s.itemId) ?? 0) + m);
+      }
+    }
+    const topIds = new Set([...own.keys(), ...nested.keys()]);
+    rows = [...topIds].map((id) => {
+      const it = byId.get(id)!;
+      const sites = nested.get(id);
+      const ownM = own.get(id) ?? 0;
+      if (!sites) return row(it, ownM, lastUsed.get(id) ?? 0);
+      const children = sortRows(
+        [...sites.entries()].map(([sid, v]) => row(byId.get(sid)!, v.minutes, v.last)),
+      );
+      const total = ownM + children.reduce((t, c) => t + c.minutes, 0);
+      const last = Math.max(lastUsed.get(id) ?? 0, ...children.map((c) => c.lastUsed));
+      return { ...row(it, total, last), ownMinutes: ownM, children };
+    });
+    if (opts.filter === "apps") rows = rows.filter((r) => r.kind === "app");
+  } else {
+    rows = used.map((i) => row(i, perItem.get(i.id)!, lastUsed.get(i.id)!));
+    if (opts.filter === "apps") rows = rows.filter((r) => r.kind === "app");
+    if (opts.filter === "web") rows = rows.filter((r) => r.kind === "web");
+    if (opts.query) {
+      const q = opts.query.toLowerCase();
+      rows = rows.filter((r) => r.name.toLowerCase().includes(q) || r.category.toLowerCase().includes(q));
+    }
+  }
+  // Bars are relative to the biggest row of this view; a browser's websites show their share of that browser
+  const maxMinutes = Math.max(0, ...rows.map((r) => r.minutes));
+  for (const r of rows) {
+    r.share = maxMinutes ? r.minutes / maxMinutes : 0;
+    for (const c of r.children ?? []) c.share = r.minutes ? c.minutes / r.minutes : 0;
+  }
+  sortRows(rows);
 
   // Human summary sentence
   let summary = "Nothing tracked yet this week.";
@@ -237,8 +268,20 @@ export function aggregateItem(
   const prevStart = addDays(weekStart, -7);
   const prevWin = { start: prevStart, end: prevStart + (w.end - w.start) };
 
-  const own = allSpans.filter((s) => s.itemId === itemId);
+  // A browser's time includes the websites visited in it (excluded websites stay hidden)
+  const own = allSpans.filter((s) => s.itemId === itemId || (s.via === itemId && visible.has(s.itemId)));
   const inWeek = clip(own, w);
+  const byId = new Map(items.map((i) => [i.id, i]));
+  const siteMinutes = new Map<string, number>();
+  let ownMinutes = 0;
+  for (const s of inWeek) {
+    const m = (s.end - s.start) / MINUTE;
+    if (s.itemId === itemId) ownMinutes += m;
+    else siteMinutes.set(s.itemId, (siteMinutes.get(s.itemId) ?? 0) + m);
+  }
+  const websites = [...siteMinutes.entries()]
+    .map(([id, minutes]) => ({ id, name: byId.get(id)!.name, color: byId.get(id)!.color, minutes }))
+    .sort((a, b) => b.minutes - a.minutes);
   const prev = clip(own, prevWin);
   const weekAll = clip(
     allSpans.filter((s) => visible.has(s.itemId)),
@@ -290,5 +333,7 @@ export function aggregateItem(
     heatmap,
     averageSessionPerDay: perDaySessions.map((a) => (a.length ? a.reduce((x, y) => x + y, 0) / a.length : 0)),
     recentSessions: [...sessions].sort((a, b) => b.start - a.start).slice(0, 20),
+    ownMinutes,
+    websites,
   };
 }

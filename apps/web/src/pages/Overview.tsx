@@ -172,7 +172,7 @@ export function Overview() {
               <>
                 <ul className="usage-list" key={`${filter}-${sort}-${query}`}>
                   {visibleRows.map((r, i) => (
-                    <UsageRow key={r.id} row={r} index={i} to={`/item/${r.id}${week.query}`} />
+                    <UsageRow key={r.id} row={r} index={i} linkFor={(id) => `/item/${id}${week.query}`} />
                   ))}
                 </ul>
                 {rows.length > LIST_LIMIT && (

@@ -75,6 +75,12 @@ export function categorize(kind: "app" | "web", key: string): string {
   return "Other";
 }
 
+/** Item keys of browser apps that websites can be grouped under. */
+const BROWSER_KEYS = new Set(["chrome.exe", "brave.exe", "msedge.exe", "opera.exe", "opera gx.exe", "vivaldi.exe", "chromium.exe", "arc.exe"]);
+export function isBrowserKey(key: string): boolean {
+  return BROWSER_KEYS.has(key.toLowerCase());
+}
+
 const PALETTE: ChartColor[] = ["sage", "slate", "clay", "mauve", "sand"];
 
 /** Stable color per item, so an app keeps its tint forever. */

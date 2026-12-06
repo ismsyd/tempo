@@ -206,7 +206,7 @@ export function createApi(store: Store, tracker: Tracker, log: TrackLog | null =
       for (const s of body.spans!) {
         const itemId = idMap.get(s.itemId);
         if (!itemId || !(s.end > s.start) || store.hasSpan(itemId, s.start)) continue;
-        store.insertSpan(itemId, s.start, s.end);
+        store.insertSpan(itemId, s.start, s.end, (s.via && idMap.get(s.via)) || null);
         added++;
       }
     });

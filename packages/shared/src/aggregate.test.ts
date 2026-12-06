@@ -81,6 +81,49 @@ describe("aggregateWeek", () => {
   });
 });
 
+describe("websites grouped under their browser", () => {
+  const brave = { ...item("a-brave"), key: "brave.exe", name: "Brave" };
+  const wa = { ...item("w-wa", "web"), name: "web.whatsapp.com" };
+  const yt = { ...item("w-yt", "web"), name: "youtube.com" };
+  const code = { ...item("a-code"), name: "VS Code" };
+  const spans = [
+    { itemId: "a-brave", start: monday + HOUR, end: monday + HOUR + 10 * MINUTE },
+    { itemId: "w-wa", start: monday + 2 * HOUR, end: monday + 2 * HOUR + 30 * MINUTE, via: "a-brave" },
+    { itemId: "w-yt", start: monday + 3 * HOUR, end: monday + 3 * HOUR + 60 * MINUTE, via: "a-brave" },
+    { itemId: "w-yt", start: monday + 4 * HOUR, end: monday + 4 * HOUR + 5 * MINUTE }, // browser unknown
+    { itemId: "a-code", start: monday + 5 * HOUR, end: monday + 5 * HOUR + 20 * MINUTE },
+  ];
+  const all = [brave, wa, yt, code];
+  const week = (filter?: "all" | "apps" | "web", query?: string) => aggregateWeek(all, spans, monday, addDays(monday, 7), { filter, query });
+
+  it("shows a browser's total including its websites, with the sites inside", () => {
+    const b = week().items.find((r) => r.id === "a-brave")!;
+    expect(b.minutes).toBeCloseTo(100);
+    expect(b.ownMinutes).toBeCloseTo(10);
+    expect(b.children!.map((c) => [c.id, Math.round(c.minutes)])).toEqual([["w-yt", 60], ["w-wa", 30]]);
+  });
+  it("keeps visits with an unknown browser as their own row", () => {
+    const top = week().items.map((r) => r.id);
+    expect(top).toEqual(["a-brave", "a-code", "w-yt"]);
+    expect(week().items.find((r) => r.id === "w-yt")!.minutes).toBeCloseTo(5);
+  });
+  it("keeps the Websites tab and searches flat", () => {
+    expect(week("web").items.map((r) => [r.id, Math.round(r.minutes)])).toEqual([["w-yt", 65], ["w-wa", 30]]);
+    expect(week(undefined, "whatsapp").items.map((r) => r.id)).toEqual(["w-wa"]);
+  });
+  it("never counts time twice", () => {
+    const w = week();
+    const shown = w.items.reduce((t, r) => t + r.minutes, 0);
+    expect(shown).toBeCloseTo(w.totalMinutes);
+  });
+  it("gives the browser's detail page its websites", () => {
+    const d = aggregateItem(all, spans, "a-brave", monday, addDays(monday, 7))!;
+    expect(d.totalMinutes).toBeCloseTo(100);
+    expect(d.ownMinutes).toBeCloseTo(10);
+    expect(d.websites.map((s) => s.id)).toEqual(["w-yt", "w-wa"]);
+  });
+});
+
 describe("aggregateItem", () => {
   it("builds heatmap and time-of-day buckets", () => {
     const res = aggregateItem([item("a")], [{ itemId: "a", start: monday + 10 * HOUR, end: monday + 11 * HOUR + 30 * MINUTE }], "a", monday, addDays(monday, 7))!;

@@ -3,7 +3,7 @@ import { DatabaseSync } from "node:sqlite";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { randomBytes } from "node:crypto";
-import { DEFAULT_SETTINGS } from "@tempo/shared";
+import { DEFAULT_SETTINGS, isBrowserKey } from "@tempo/shared";
 import type { ChartColor, Item, ItemKind, Settings, Span } from "@tempo/shared";
 
 interface ItemRow {
@@ -65,6 +65,62 @@ export class Store {
       CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT NOT NULL);
     `);
     if (!this.getKV("schema")) this.setKV("schema", "1");
+    this.migrate();
+  }
+
+  /** Schema 2: spans.via = the browser a website visit happened in. Older visits get a best guess. */
+  private migrate() {
+    const cols = (this.db.prepare("PRAGMA table_info(spans)").all() as unknown as Array<{ name: string }>).map((c) => c.name);
+    if (!cols.includes("via")) this.db.exec("ALTER TABLE spans ADD COLUMN via TEXT");
+    if (Number(this.getKV("schema")) < 2) {
+      const n = this.backfillVia();
+      this.setKV("schema", "2");
+      if (n) console.log(`[db] matched ${n} earlier website visits to a browser`);
+    }
+  }
+
+  /**
+   * For website visits recorded before Tempo stored the browser: use the browser that was in front
+   * closest in time (within 15 minutes), otherwise the browser used most overall.
+   */
+  backfillVia(): number {
+    const items = this.items();
+    const browsers = new Set(items.filter((i) => i.kind === "app" && isBrowserKey(i.key)).map((i) => i.id));
+    const webs = new Set(items.filter((i) => i.kind === "web").map((i) => i.id));
+    if (!browsers.size || !webs.size) return 0;
+    const rows = this.db.prepare("SELECT id, item_id, start, end FROM spans WHERE via IS NULL ORDER BY start").all() as unknown as Array<{
+      id: number; item_id: string; start: number; end: number;
+    }>;
+    const bSpans = (this.db.prepare("SELECT item_id, start, end FROM spans ORDER BY start").all() as unknown as Array<{ item_id: string; start: number; end: number }>)
+      .filter((s) => browsers.has(s.item_id));
+    const totals = new Map<string, number>();
+    for (const s of bSpans) totals.set(s.item_id, (totals.get(s.item_id) ?? 0) + s.end - s.start);
+    const fallback = [...totals.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? [...browsers][0];
+    const NEAR = 15 * 60_000;
+    const update = this.db.prepare("UPDATE spans SET via = ? WHERE id = ?");
+    let n = 0;
+    this.transaction(() => {
+      for (const s of rows) {
+        if (!webs.has(s.item_id)) continue;
+        // binary search for the first browser span starting after this visit
+        let lo = 0, hi = bSpans.length;
+        while (lo < hi) {
+          const mid = (lo + hi) >> 1;
+          if (bSpans[mid].start < s.start) lo = mid + 1;
+          else hi = mid;
+        }
+        let best: string | null = null;
+        let bestGap = Infinity;
+        for (let i = Math.max(0, lo - 3); i < Math.min(bSpans.length, lo + 3); i++) {
+          const b = bSpans[i];
+          const gap = s.start > b.end ? s.start - b.end : b.start > s.end ? b.start - s.end : 0;
+          if (gap < bestGap) { bestGap = gap; best = b.item_id; }
+        }
+        update.run(bestGap <= NEAR && best ? best : fallback, s.id);
+        n++;
+      }
+    });
+    return n;
   }
 
   // ---------- key/value ----------
@@ -120,8 +176,8 @@ export class Store {
   }
 
   // ---------- spans ----------
-  insertSpan(itemId: string, start: number, end: number): number {
-    const r = this.db.prepare("INSERT INTO spans(item_id, start, end) VALUES(?,?,?)").run(itemId, start, end);
+  insertSpan(itemId: string, start: number, end: number, via: string | null = null): number {
+    const r = this.db.prepare("INSERT INTO spans(item_id, start, end, via) VALUES(?,?,?,?)").run(itemId, start, end, via);
     return Number(r.lastInsertRowid);
   }
   setSpanEnd(id: number, end: number) {
@@ -132,8 +188,8 @@ export class Store {
   }
   /** Spans overlapping [from, to). */
   spansBetween(from: number, to: number): Span[] {
-    return (this.db.prepare("SELECT item_id, start, end FROM spans WHERE end > ? AND start < ? ORDER BY start").all(from, to) as unknown as Array<{ item_id: string; start: number; end: number }>).map(
-      (r) => ({ itemId: r.item_id, start: r.start, end: r.end }),
+    return (this.db.prepare("SELECT item_id, start, end, via FROM spans WHERE end > ? AND start < ? ORDER BY start").all(from, to) as unknown as Array<{ item_id: string; start: number; end: number; via: string | null }>).map(
+      (r) => ({ itemId: r.item_id, start: r.start, end: r.end, via: r.via }),
     );
   }
   latestSpan(itemId: string): Span | null {

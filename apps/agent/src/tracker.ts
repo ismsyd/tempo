@@ -27,6 +27,7 @@ const IGNORED = new Set(["lockapp.exe", "searchhost.exe", "shellexperiencehost.e
 interface OpenSpan {
   id: number;
   itemId: string;
+  via: string | null;
   start: number;
   end: number;
   flushedAt: number;
@@ -134,6 +135,7 @@ export class Tracker {
     }
 
     let item: Item | null = null;
+    let via: string | null = null;
     let why = "";
     let whyKey = "";
     const bname = browser ? (BROWSER_NAMES[browser] ?? browser) : "";
@@ -144,6 +146,7 @@ export class Tracker {
       }
       const extDesc = `extension report ${duration(now - ext!.at)} old${ext!.focused ? "" : ", says window not focused"}`;
       if (ext!.domain) {
+        via = this.ensureApp(fg.exePath, fg.title, now).id; // the browser this visit happens in
         item = this.ensureWeb(ext!.domain, now);
         why = `in ${bname} [${exe}] | ${extDesc}`;
         whyKey = "web";
@@ -175,14 +178,14 @@ export class Tracker {
 
     this.current = { itemId: item.id, name: item.name };
     const o = this.open;
-    if (o && o.itemId === item.id && now - o.end <= CONTINUE_GAP_MS) {
+    if (o && o.itemId === item.id && o.via === via && now - o.end <= CONTINUE_GAP_MS) {
       o.end = now;
       if (now - o.flushedAt >= FLUSH_MS) this.flush();
       return;
     }
     this.close(o?.end ?? now);
     const start = now - TICK_MS;
-    this.open = { id: this.store.insertSpan(item.id, start, now), itemId: item.id, start, end: now, flushedAt: now };
+    this.open = { id: this.store.insertSpan(item.id, start, now, via), itemId: item.id, via, start, end: now, flushedAt: now };
   }
 
   private close(end: number) {

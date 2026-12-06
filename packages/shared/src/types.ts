@@ -21,6 +21,8 @@ export interface Span {
   itemId: string;
   start: number;
   end: number;
+  /** For website spans: id of the browser app item the visit happened in (null if unknown). */
+  via?: string | null;
 }
 
 export type WeekFilter = "all" | "apps" | "web";
@@ -36,6 +38,10 @@ export interface WeekItemRow {
   /** 0..1 relative to the top item of the (unfiltered) week */
   share: number;
   lastUsed: number;
+  /** Browsers only: time on the browser's own pages (minutes = own + websites). */
+  ownMinutes?: number;
+  /** Browsers only: the websites visited in this browser, most time first. */
+  children?: WeekItemRow[];
 }
 
 export interface WeekSummary {
@@ -87,6 +93,9 @@ export interface ItemDetail {
   /** average session length in minutes per day (0 when no sessions) */
   averageSessionPerDay: number[];
   recentSessions: SessionInfo[];
+  /** Browsers only: time on the browser's own pages, and its websites (most time first). */
+  ownMinutes: number;
+  websites: Array<{ id: string; name: string; color: ChartColor; minutes: number }>;
 }
 
 export interface Settings {

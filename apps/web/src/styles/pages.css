@@ -107,3 +107,12 @@
 .banner-text { flex: 1; }
 .banner a { color: var(--text-primary); text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--border-strong); }
 .banner a:hover { text-decoration-color: var(--text-primary); }
+
+/* ---------- Websites in a browser (detail page) ---------- */
+.site-list { list-style: none; margin: -6px 0 0; padding: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 32px; }
+.site-row { display: flex; align-items: center; gap: 14px; padding: 9px 10px; margin: 0 -10px; border-radius: 10px; transition: background var(--dur-fast) ease; }
+.site-row:hover { background: var(--bg-sunken); }
+.site-name { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.site-row .usage-bar { width: 120px; height: 4px; }
+.site-row .usage-time { width: 64px; }
+@media (max-width: 760px) { .site-list { grid-template-columns: minmax(0, 1fr); } }

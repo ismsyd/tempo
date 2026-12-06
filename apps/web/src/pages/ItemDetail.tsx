@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useParams } from "react-router";
+import { Link, useParams } from "react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { motion } from "motion/react";
 import {
@@ -35,6 +35,7 @@ export function ItemDetail() {
   const qc = useQueryClient();
   const [limitOpen, setLimitOpen] = useState(false);
   const [moreSessions, setMoreSessions] = useState(false);
+  const [moreSites, setMoreSites] = useState(false);
   const q = useQuery({ queryKey: ["item", id, week.iso], queryFn: () => getItem(id, week.iso) });
   const setLimit = useMutation({
     mutationFn: (v: number | null) => updateItem(id, { dailyLimitMinutes: v }),
@@ -99,6 +100,12 @@ export function ItemDetail() {
           <span className="t-body-s c-secondary">
             Opened {d.sessionCount} {d.sessionCount === 1 ? "time" : "times"} {week.isCurrent ? "this week" : "that week"} · {last}
           </span>
+          {d.websites.length > 0 && (
+            <span className="t-body-s c-tertiary">
+              Includes {formatMinutes(d.totalMinutes - d.ownMinutes)} on {d.websites.length} {d.websites.length === 1 ? "website" : "websites"} and{" "}
+              {formatMinutes(d.ownMinutes)} on the browser’s own pages.
+            </span>
+          )}
         </div>
         <Button kind="secondary" onClick={() => setLimitOpen(true)}>
           {item.dailyLimitMinutes ? `Limit: ${formatMinutes(item.dailyLimitMinutes)} a day` : "Set a daily limit"}
@@ -193,6 +200,44 @@ export function ItemDetail() {
             </Button>
           )}
         </motion.article>
+
+        {d.websites.length > 0 && (
+          <motion.article className="card chart-card span-3" {...fadeUp(0, 20, 0.6)}>
+            <CardHead eyebrow="Websites" title={`Websites in ${item.name}`} right={`${d.websites.length} sites · ${formatMinutes(d.totalMinutes - d.ownMinutes)}`} />
+            <ul className="site-list">
+              {d.websites.slice(0, moreSites ? undefined : 10).map((s, i) => (
+                <motion.li
+                  key={s.id}
+                  initial={{ opacity: 0, y: 8 }}
+                  whileInView={{ opacity: 1, y: 0 }}
+                  viewport={{ once: true }}
+                  transition={{ duration: 0.35, delay: Math.min(i, 10) * 0.04 }}
+                >
+                  <Link to={`/item/${s.id}${week.query}`} className="site-row">
+                    <MonoTile name={s.name} color={s.color} size={28} />
+                    <span className="t-body-s site-name">{s.name}</span>
+                    <span className="usage-bar" aria-hidden>
+                      <motion.span
+                        className="usage-bar-fill"
+                        style={{ background: `var(--chart-${s.color})`, width: `${Math.max(3, (s.minutes / d.websites[0].minutes) * 100)}%` }}
+                        initial={{ scaleX: 0 }}
+                        whileInView={{ scaleX: 1 }}
+                        viewport={{ once: true }}
+                        transition={{ duration: 0.7, delay: 0.1 + Math.min(i, 10) * 0.04 }}
+                      />
+                    </span>
+                    <span className="t-data-s c-secondary usage-time tabular">{formatMinutes(s.minutes)}</span>
+                  </Link>
+                </motion.li>
+              ))}
+            </ul>
+            {d.websites.length > 10 && (
+              <Button kind="ghost" className="sessions-more" onClick={() => setMoreSites((v) => !v)}>
+                <span className="t-body-s">{moreSites ? "Show fewer" : `Show all ${d.websites.length}`}</span>
+              </Button>
+            )}
+          </motion.article>
+        )}
       </section>
 
       <Dialog open={limitOpen} onClose={() => setLimitOpen(false)} title="Daily limit">

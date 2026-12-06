@@ -69,7 +69,9 @@ export const getSettings = () => call<Settings>("/api/settings");
 
 export const saveSettings = (patch: Partial<Settings>) => call<Settings>("/api/settings", { method: "PUT", body: JSON.stringify(patch) });
 
-export const getPairing = () => call<{ code: string }>("/api/pairing");
+export const getLogs = () => call<{ folder: string | null; dates: string[] }>("/api/logs");
+
+export const getPairing =() => call<{ code: string }>("/api/pairing");
 export const resetPairing = () => call<{ code: string }>("/api/pairing/reset", { method: "POST" });
 
 /** The browser downloads the file directly from the agent. */

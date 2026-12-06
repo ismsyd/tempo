@@ -22,14 +22,21 @@ function Stop-Tempo {
   Get-CimInstance Win32_Process -Filter "Name='wscript.exe'" -ErrorAction SilentlyContinue |
     Where-Object { $_.CommandLine -like "*start-hidden.vbs*" } |
     ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
-  $conns = Get-NetTCPConnection -LocalPort 4747 -State Listen -ErrorAction SilentlyContinue
-  foreach ($c in $conns) {
+  # Every Tempo agent, found by its command line (dev/demo copies on other ports are left alone)...
+  $ids = @(Get-CimInstance Win32_Process -Filter "Name='node.exe'" -ErrorAction SilentlyContinue |
+    Where-Object { $_.CommandLine -like "*apps\agent\src\main.ts*" -and $_.CommandLine -notlike "*--port*" -and $_.CommandLine -notlike "*--demo*" } |
+    ForEach-Object { $_.ProcessId })
+  # ...plus whatever node process holds port 4747, as a fallback
+  foreach ($c in @(Get-NetTCPConnection -LocalPort 4747 -State Listen -ErrorAction SilentlyContinue)) {
     $p = Get-Process -Id $c.OwningProcess -ErrorAction SilentlyContinue
-    if ($p -and $p.ProcessName -eq "node") {
-      Stop-Process -Id $p.Id
-      Write-Host "Stopped Tempo (process $($p.Id))."
-    }
+    if ($p -and $p.ProcessName -eq "node") { $ids += $p.Id }
   }
+  foreach ($id in ($ids | Sort-Object -Unique)) {
+    Stop-Process -Id $id -Force -ErrorAction SilentlyContinue
+    Write-Host "Stopped Tempo (process $id)."
+  }
+  # Wait until the port is free so the next start doesn't collide with the old copy
+  for ($i = 0; $i -lt 20 -and (Get-NetTCPConnection -LocalPort 4747 -State Listen -ErrorAction SilentlyContinue); $i++) { Start-Sleep -Milliseconds 250 }
 }
 
 switch ($Action) {

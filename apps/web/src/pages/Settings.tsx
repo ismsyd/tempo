@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { motion } from "motion/react";
 import type { Settings as SettingsT } from "@tempo/shared";
-import { deleteAllData, exportUrl, getItems, getPairing, importData, resetPairing, updateItem } from "../lib/api";
+import { deleteAllData, exportUrl, getItems, getLogs, getPairing, importData, resetPairing, updateItem } from "../lib/api";
 import { useSaveSettings, useSettings, useStatus } from "../lib/hooks";
 import { EASE_OUT, fadeUp } from "../lib/motion";
 import { BackLink, Button, Dialog, Logo, MonoTile, SearchField, Select, Toast, Toggle, useToast } from "../components/ui";
@@ -64,6 +64,7 @@ export function Settings() {
   }, []);
 
   const status = useStatus();
+  const logs = useQuery({ queryKey: ["logs"], queryFn: getLogs });
   const [pairOpen, setPairOpen] = useState(false);
   const extConnected = !!status.data?.extension.connected;
   const connectedNames = (status.data?.extension.browsers ?? [])
@@ -236,6 +237,14 @@ export function Settings() {
             </Row>
             <Row title="Export data" desc="Download everything as CSV or JSON.">
               <Button onClick={() => setExportOpen(true)}>Export</Button>
+            </Row>
+            <Row
+              title="Tracking log"
+              desc={`A plain-text record of every switch between apps and websites, and why each was or wasn't counted. One file per day, kept 14 days${logs.data?.folder ? ` in ${logs.data.folder}` : ""}.`}
+            >
+              <a className="btn btn-secondary t-heading-s" href="/api/logs/today" target="_blank" rel="noreferrer">
+                Open today’s log
+              </a>
             </Row>
             <Row title="Import data" desc="Bring in history from a previous Tempo JSON export.">
               <Button onClick={() => fileRef.current?.click()}>Import</Button>

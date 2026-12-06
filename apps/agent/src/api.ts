@@ -10,11 +10,13 @@ import {
   domainOf,
   fromISODate,
   startOfWeek,
+  toISODate,
 } from "@tempo/shared";
 import type { Item, Settings, Span, WeekFilter, WeekSort } from "@tempo/shared";
 import type { Store } from "./db.ts";
 import type { Tracker } from "./tracker.ts";
-import { BROWSER_NAMES } from "./browsers.ts";
+import { BROWSER_NAMES, EXT_FRESH_MS } from "./browsers.ts";
+import type { TrackLog } from "./tracklog.ts";
 
 const VERSION = "0.1.0";
 
@@ -49,7 +51,7 @@ function cleanSettings(patch: Record<string, unknown>, current: Settings): Setti
   return out as unknown as Settings;
 }
 
-export function createApi(store: Store, tracker: Tracker) {
+export function createApi(store: Store, tracker: Tracker, log: TrackLog | null = null) {
   const app = new Hono();
 
   // --- Security: only this computer, only our own pages or the extension ---
@@ -143,9 +145,23 @@ export function createApi(store: Store, tracker: Tracker) {
 
   app.get("/api/settings", (c) => c.json(store.getSettings()));
   app.put("/api/settings", async (c) => {
-    const next = cleanSettings(await c.req.json(), store.getSettings());
+    const prev = store.getSettings();
+    const next = cleanSettings(await c.req.json(), prev);
     store.saveSettings(next);
+    const changes = (Object.keys(next) as Array<keyof Settings>)
+      .filter((k) => JSON.stringify(prev[k]) !== JSON.stringify(next[k]))
+      .map((k) => `${k}: ${JSON.stringify(prev[k])} -> ${JSON.stringify(next[k])}`);
+    if (changes.length) log?.write("SET", `settings changed | ${changes.join(" | ")}`);
     return c.json(next);
+  });
+
+  // --- Tracking log (plain text, one file per day) ---
+  app.get("/api/logs", (c) => c.json({ folder: log?.dir ?? null, dates: log?.dates() ?? [] }));
+  app.get("/api/logs/:date", (c) => {
+    const date = c.req.param("date") === "today" ? toISODate(Date.now()) : c.req.param("date");
+    const text = log?.read(date);
+    if (text == null) return c.text(`No tracking log for ${date}.`, 404);
+    return c.text(text, 200, { "Content-Type": "text/plain; charset=utf-8" });
   });
 
   app.get("/api/pairing", (c) => c.json({ code: store.pairingToken() }));
@@ -209,13 +225,29 @@ export function createApi(store: Store, tracker: Tracker) {
     const b = (await c.req.json().catch(() => ({}))) as { url?: string; audible?: boolean; incognito?: boolean; browser?: string; focused?: boolean };
     // Older extension versions sent no browser id (they only ran in Chrome) and no focus flag
     const browser = typeof b.browser === "string" && Object.hasOwn(BROWSER_NAMES, b.browser) ? b.browser : "chrome";
-    tracker.ext.set(browser, {
+    const now = Date.now();
+    const next = {
       domain: domainOf(b.url),
       audible: !!b.audible,
       incognito: !!b.incognito,
       focused: typeof b.focused === "boolean" ? b.focused : !!b.url,
-      at: Date.now(),
-    });
+      at: now,
+    };
+    const prev = tracker.ext.get(browser);
+    tracker.ext.set(browser, next);
+    // Log only changes (heartbeats repeat every 30 s)
+    const name = BROWSER_NAMES[browser] ?? browser;
+    const stale = prev && now - prev.at >= EXT_FRESH_MS;
+    if (!prev || stale) log?.write("EXT", `${name} extension ${prev ? `back after ${Math.round((now - prev.at) / 1000)}s of silence` : "connected"}`);
+    if (!prev || stale || prev.domain !== next.domain || prev.focused !== next.focused || prev.audible !== next.audible || prev.incognito !== next.incognito) {
+      const bits = [
+        next.domain ?? (b.url ? "non-web page" : "no tab"),
+        next.focused ? "window focused" : "window not focused",
+        next.audible ? "playing audio" : "",
+        next.incognito ? "private" : "",
+      ].filter(Boolean);
+      log?.write("EXT", `${name} reports: ${bits.join(", ")}`);
+    }
     return c.json({ ok: true });
   });
 

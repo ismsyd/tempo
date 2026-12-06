@@ -16,6 +16,7 @@ import { Store } from "./db.ts";
 import { Tracker } from "./tracker.ts";
 import { createApi } from "./api.ts";
 import { startJobs } from "./jobs.ts";
+import { TrackLog } from "./tracklog.ts";
 
 const args = process.argv.slice(2);
 const flag = (name: string) => args.includes(`--${name}`);
@@ -42,11 +43,9 @@ if (demo && store.items().length === 0) {
   console.log(`[demo] seeded ${d.items.length} items and ${d.spans.length} spans`);
 }
 
-const tracker = new Tracker(store);
-if (!demo) tracker.start();
-startJobs(store, tracker);
-
-const app = createApi(store, tracker);
+const log = new TrackLog(dataDir);
+const tracker = new Tracker(store, log);
+const app = createApi(store, tracker, log);
 
 // Serve the built web app (apps/web/dist) with a single-page-app fallback
 const dist = join(repo, "apps", "web", "dist");
@@ -61,12 +60,26 @@ if (existsSync(dist)) {
   app.get("/", (c) => c.text("Tempo agent is running. Build the web app with `npm run build`, or use `npm run dev`."));
 }
 
+// Tracking and jobs start only once this copy owns the port, so a second copy never records anything
 const server = serve({ fetch: app.fetch, port, hostname: "127.0.0.1" }, (info) => {
-  console.log(`Tempo ${demo ? "(demo) " : ""}running at http://127.0.0.1:${info.port}  ·  data: ${store.path}`);
+  console.log(`Tempo ${demo ? "(demo) " : ""}running at http://127.0.0.1:${info.port} | data: ${store.path}`);
+  if (!demo) {
+    const s = store.getSettings();
+    log.write(
+      "START",
+      `Tempo started (pid ${process.pid}) | data ${store.path} | idle timeout ${s.idleTimeoutMinutes}m | apps ${s.trackApps ? "on" : "off"} | websites ${s.trackWebsites ? "on" : "off"}`,
+    );
+    tracker.start();
+  }
+  startJobs(store, tracker);
 });
 server.on("error", (e: NodeJS.ErrnoException) => {
-  if (e.code === "EADDRINUSE") console.error(`Port ${port} is already in use — is Tempo already running?`);
-  else console.error(e);
+  if (e.code === "EADDRINUSE") {
+    // Another Tempo is already running: exit cleanly (code 0) so the autostart watcher doesn't keep retrying
+    console.error(`Port ${port} is already in use - Tempo is already running.`);
+    process.exit(0);
+  }
+  console.error(e);
   process.exit(1);
 });
 
@@ -75,6 +88,7 @@ setInterval(() => store.checkpoint(), 10 * 60_000);
 
 const shutdown = () => {
   tracker.stop();
+  if (!demo) log.write("STOP", "Tempo stopped normally");
   store.checkpoint();
   process.exit(0);
 };
